@@ -5,6 +5,7 @@ import { createFundamentalsProvider } from "./registry";
 import { FundamentalsError, type FundamentalsProvider } from "./provider";
 import { validateFundamentals } from "@/lib/fundamentals/validate";
 import type { CompanyFundamentals, FundamentalsInstrumentRef } from "@/lib/fundamentals/types";
+import { UpstoxFundamentalsProvider } from "./providers/upstox";
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 const TCS: FundamentalsInstrumentRef = { symbol: "TCS", market: "NSE", type: "EQUITY", currency: "INR" };
@@ -205,6 +206,36 @@ describe("createFundamentalsProvider", () => {
 
   it("selects the mock provider", () => {
     expect(createFundamentalsProvider({ FUNDAMENTALS_PROVIDER: "Mock" }).provider).toBeInstanceOf(MockFundamentalsProvider);
+  });
+
+  it("selects Upstox only when configured and defaults to consolidated statements", () => {
+    const disabled = createFundamentalsProvider({ FUNDAMENTALS_PROVIDER: "upstox" });
+    expect(disabled.provider).toBeNull();
+    expect(disabled.status.missingEnv).toEqual(["UPSTOX_ACCESS_TOKEN"]);
+
+    const enabled = createFundamentalsProvider({ FUNDAMENTALS_PROVIDER: "UPSTOX", UPSTOX_ACCESS_TOKEN: "private-token" });
+    expect(enabled.provider).toBeInstanceOf(UpstoxFundamentalsProvider);
+    expect(enabled.status).toMatchObject({ origin: "real", configured: true });
+    expect(enabled.status.notes.join(" ")).toMatch(/consolidated/);
+    expect(JSON.stringify(enabled.status)).not.toContain("private-token");
+  });
+
+  it("allows explicit standalone Upstox statements and rejects invalid statement types", () => {
+    const standalone = createFundamentalsProvider({
+      FUNDAMENTALS_PROVIDER: "upstox",
+      UPSTOX_ACCESS_TOKEN: "private-token",
+      UPSTOX_FUNDAMENTALS_TYPE: "standalone",
+    });
+    expect(standalone.provider).toBeInstanceOf(UpstoxFundamentalsProvider);
+    expect(standalone.status.notes.join(" ")).toMatch(/standalone/);
+
+    const invalid = createFundamentalsProvider({
+      FUNDAMENTALS_PROVIDER: "upstox",
+      UPSTOX_ACCESS_TOKEN: "private-token",
+      UPSTOX_FUNDAMENTALS_TYPE: "both",
+    });
+    expect(invalid.provider).toBeNull();
+    expect(invalid.status.notes.join(" ")).toMatch(/consolidated.*standalone/);
   });
 
   it("rejects unknown providers", () => {

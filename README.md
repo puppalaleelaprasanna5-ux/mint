@@ -68,6 +68,25 @@ How the data is handled:
 - **Audit.** Every request is recorded in `MarketDataSync` (range, counts, status, message) and shown in
   Settings.
 
+## Indian company fundamentals
+
+The Upstox Fundamentals adapter is selected separately from market-data syncing. Set
+`FUNDAMENTALS_PROVIDER=upstox` to use the existing server-side `UPSTOX_ACCESS_TOKEN`.
+`UPSTOX_FUNDAMENTALS_TYPE` selects `consolidated` or `standalone` statements and defaults to
+`consolidated`. Mint resolves an ISIN from the instrument record or its verified Upstox provider-symbol
+mapping; if neither contains a valid ISIN, it reports fundamentals as unavailable without making a
+request.
+
+The adapter retrieves annual income, balance-sheet and cash-flow statements, and quarterly income
+summaries. The quarterly income endpoint returns summary categories only; detailed income lines are
+annual ([income](https://upstox.com/developer/api-documentation/get-income-statement/),
+[balance sheet](https://upstox.com/developer/api-documentation/get-balance-sheet/),
+[cash flow](https://upstox.com/developer/api-documentation/get-cash-flow/)). Upstox's public
+balance-sheet and cash-flow endpoint docs do not confirm quarterly retrieval,
+so Mint does not request or present quarterly values for those statements. Upstox does not provide
+filing dates in these statement responses, so Mint keeps `filedAt` null. Values supplied in ₹ crore
+are normalized to whole rupees; missing figures remain null.
+
 ## Scripts
 
 | Command | What it does |
