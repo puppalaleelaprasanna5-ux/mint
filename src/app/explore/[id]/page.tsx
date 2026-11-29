@@ -26,6 +26,7 @@ import { describeAlert } from "@/lib/alerts";
 import { getBenchmark } from "@/server/services/markets";
 import { technicalAnalysisFor } from "@/server/services/analysis";
 import { TechnicalAnalysis } from "@/components/analysis/technical-analysis";
+import { FundamentalsDashboard } from "@/components/fundamentals/fundamentals-dashboard";
 
 type Params = Promise<{ id: string }>;
 
@@ -173,6 +174,7 @@ async function InstrumentDetail({ params }: { params: Params }) {
       </div>
 
       <TechnicalAnalysis summary={analysis} currency={instrument.currency} instrumentType={instrument.type} />
+      <FundamentalsDashboard instrumentId={instrument.id} />
     </div>
   );
 }

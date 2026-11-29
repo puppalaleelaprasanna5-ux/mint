@@ -5,7 +5,7 @@ import { AIError, type AIProvider, type ExplanationResult } from "./types";
 
 export const DEFAULT_AI_TIMEOUT_MS = 15_000;
 
-function parseRaw(raw: unknown): unknown {
+export function parseAIOutput(raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
   // Accept a bare JSON object, optionally wrapped in a ```json fence.
   const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -57,7 +57,7 @@ export async function explainStock(
       Promise.resolve().then(() => provider.generateStockExplanation(structuredClone(ctx), { signal: controller.signal })),
       timeout,
     ]);
-    const parsed = stockExplanationSchema.safeParse(parseRaw(raw));
+    const parsed = stockExplanationSchema.safeParse(parseAIOutput(raw));
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       throw new AIError("INVALID_RESPONSE", `Provider output did not match the schema (${issue?.path.join(".") || "root"}: ${issue?.message})`);

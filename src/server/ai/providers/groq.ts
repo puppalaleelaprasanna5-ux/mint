@@ -1,6 +1,7 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
-import { buildStockExplanationPrompt } from "../prompt";
+import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
+import { buildFinancialHealthExplanationPrompt, buildStockExplanationPrompt } from "../prompt";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
 /**
@@ -12,7 +13,7 @@ import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions }
  *   - errors: {"error": {"message", "type"}}; 429 carries a `retry-after` header (seconds)
  *
  * This adapter only transports text. Schema validation, the content policy, safety additions and
- * the overall timeout are applied centrally by `explainStock`.
+ * the overall timeout are applied centrally by Mint's explanation services.
  *
  * The API key is held in a private field and only ever placed in the Authorization header. It is
  * never included in status, errors or logs, and provider error text is redacted before use.
@@ -109,6 +110,14 @@ export class GroqProvider implements AIProvider {
   }
 
   async generateStockExplanation(context: StockExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
+    return this.#generate(buildStockExplanationPrompt(context), signal);
+  }
+
+  async generateFinancialHealthExplanation(context: FinancialHealthExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
+    return this.#generate(buildFinancialHealthExplanationPrompt(context), signal);
+  }
+
+  async #generate(prompt: { system: string; user: string }, signal: AbortSignal): Promise<unknown> {
     if (!this.#apiKey) throw new AIError("NOT_CONFIGURED", "GROQ_API_KEY is not set.");
 
     const until = cooldownUntil.get(this.#baseUrl) ?? 0;
@@ -117,7 +126,6 @@ export class GroqProvider implements AIProvider {
       throw new AIError("RATE_LIMITED", `Groq rate limit reached. Try again in ${Math.ceil((until - now) / 1000)}s.`);
     }
 
-    const prompt = buildStockExplanationPrompt(context);
     let res: Response;
     try {
       res = await this.#fetch(`${this.#baseUrl}/chat/completions`, {

@@ -1,6 +1,11 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { StockExplanation } from "@/lib/ai/schema";
+import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
+import type { FinancialHealthExplanationContext, FinancialHealthExplanationFacts } from "@/lib/ai/fundamentals-context";
+import type { FundamentalAnalysisPeriodType } from "@/lib/ai/fundamentals-context";
+import type { FinancialHealthCalculation } from "@/lib/fundamentals/health-score";
+import type { FiscalPeriod } from "@/lib/fundamentals/types";
 
 export type AIErrorKind =
   | "NOT_CONFIGURED"
@@ -9,6 +14,7 @@ export type AIErrorKind =
   | "INVALID_RESPONSE"
   | "POLICY_VIOLATION"
   | "INSUFFICIENT_DATA"
+  | "INVALID_INPUT"
   | "PROVIDER_ERROR";
 
 /** Errors carry no secrets or raw model output; `message` is safe to log and show. */
@@ -39,20 +45,51 @@ export interface GenerateOptions {
 
 /**
  * Provider-independent contract. Implementations return the model's RAW output (parsed JSON or a
- * JSON string). Validation, policy checks and safety post-processing happen centrally in
- * `explainStock`, so no provider is trusted to get them right.
+ * JSON string). Validation, policy checks and safety post-processing happen centrally in the
+ * explanation services, so no provider is trusted to get them right.
  */
 export interface AIProvider {
   readonly id: string;
   readonly name: string;
   status(): AIProviderStatus;
   generateStockExplanation(context: StockExplanationContext, options: GenerateOptions): Promise<unknown>;
+  generateFinancialHealthExplanation?(
+    context: FinancialHealthExplanationContext,
+    options: GenerateOptions,
+  ): Promise<unknown>;
 }
 
 export type ExplanationResult =
   | {
       status: "ok";
       explanation: StockExplanation;
+      provider: string;
+      isMock: boolean;
+      generatedAt: string;
+      disclaimer: string;
+    }
+  | { status: "disabled"; reason: string }
+  | { status: "error"; code: AIErrorKind; reason: string; provider: string };
+
+export interface FinancialHealthExplanationRequest {
+  health: FinancialHealthCalculation;
+  periodType: FundamentalAnalysisPeriodType;
+  periodEnd: FiscalPeriod["periodEnd"];
+}
+
+export interface FinancialHealthAIExplanation {
+  summary: string;
+  categories: FinancialHealthAIInterpretation["categories"];
+  overallHealth: string;
+  missingMetrics: string[];
+  scoringLimitations: string[];
+}
+
+export type FinancialHealthExplanationResult =
+  | {
+      status: "ok";
+      facts: FinancialHealthExplanationFacts;
+      explanation: FinancialHealthAIExplanation;
       provider: string;
       isMock: boolean;
       generatedAt: string;

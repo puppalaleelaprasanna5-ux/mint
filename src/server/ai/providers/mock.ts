@@ -1,5 +1,7 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
+import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
+import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
 /**
@@ -57,6 +59,29 @@ export function mockExplanation(ctx: StockExplanationContext) {
   };
 }
 
+function qualitativeSignal(score: number | null): string {
+  if (score === null) return "There is not enough validated information to score this area.";
+  if (score >= 70) return "The available measure points to a relative strength in this area.";
+  if (score <= 30) return "The available measure is a concern and merits attention.";
+  return "The available measure gives a mixed signal and should be considered with the other results.";
+}
+
+export function mockFinancialHealthExplanation(ctx: FinancialHealthExplanationContext): FinancialHealthAIInterpretation {
+  return {
+    summary: "The available financial measures show a mix of strengths and areas to watch. This is a description of reported results, not a forecast.",
+    categories: {
+      profitability: qualitativeSignal(ctx.categories.profitability.score),
+      liquidity: qualitativeSignal(ctx.categories.liquidity.score),
+      leverage: qualitativeSignal(ctx.categories.leverage.score),
+      efficiency: qualitativeSignal(ctx.categories.efficiency.score),
+      growth: qualitativeSignal(ctx.categories.growth.score),
+    },
+    overallHealth: ctx.overallScore === null
+      ? "An overall health result is unavailable because there is not enough scored information."
+      : qualitativeSignal(ctx.overallScore),
+  };
+}
+
 export class MockAIProvider implements AIProvider {
   readonly id = "mock";
   readonly name = "Mock AI (development)";
@@ -87,6 +112,26 @@ export class MockAIProvider implements AIProvider {
         });
       default:
         return JSON.stringify(mockExplanation(ctx)); // real providers return text; exercise JSON parsing
+    }
+  }
+
+  async generateFinancialHealthExplanation(ctx: FinancialHealthExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
+    switch (this.mode) {
+      case "error":
+        throw new AIError("PROVIDER_ERROR", "Mock provider failure");
+      case "invalid":
+        return { summary: "Missing every other field" };
+      case "unsafe":
+        return {
+          ...mockFinancialHealthExplanation(ctx),
+          overallHealth: "You should buy now because the share price will rise.",
+        };
+      case "hang":
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new AIError("TIMEOUT", "Mock provider aborted")), { once: true });
+        });
+      default:
+        return JSON.stringify(mockFinancialHealthExplanation(ctx));
     }
   }
 }

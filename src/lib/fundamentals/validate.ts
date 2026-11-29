@@ -10,7 +10,13 @@ import { z } from "zod";
 import type { CompanyFundamentals, FinancialStatementSet } from "./types";
 
 const amount = z.number().finite().nullable();
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
+function isCalendarDate(value: string): boolean {
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+const date = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD")
+  .refine(isCalendarDate, "Expected a valid calendar date");
 
 const incomeSchema = z.object({
   revenue: amount, costOfRevenue: amount, grossProfit: amount, operatingExpenses: amount, operatingIncome: amount,
@@ -55,7 +61,9 @@ export const companyFundamentalsSchema = z.object({
   symbol: z.string().trim().min(1).max(20),
   market: z.string().trim().min(1).max(10),
   currency: z.string().regex(/^[A-Z]{3}$/, "Expected ISO 4217 code"),
-  fiscalYearEnd: z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Expected MM-DD"),
+  fiscalYearEnd: z.string()
+    .regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Expected MM-DD")
+    .refine((value) => isCalendarDate(`2000-${value}`), "Expected a valid fiscal year-end date"),
   annual: z.array(setSchema).max(40),
   quarterly: z.array(setSchema).max(160),
   provenance: z.object({
@@ -107,6 +115,9 @@ function checkSet(set: FinancialStatementSet, today: string, issues: ValidationI
     if (b.sharesOutstanding !== null && b.sharesOutstanding <= 0) err("sharesOutstanding must be positive", " balance");
     if (b.totalAssets !== null && b.totalLiabilities !== null && b.totalEquity !== null && differsByMoreThan(b.totalLiabilities + b.totalEquity, b.totalAssets, 0.01)) {
       warn("total assets ≠ liabilities + equity (more than 1% apart)", " balance");
+    }
+    for (const source of set.sources ?? []) {
+      if (source.filedAt < p.periodEnd) err("source filing date is before the reporting period ended", " sources");
     }
   }
 }

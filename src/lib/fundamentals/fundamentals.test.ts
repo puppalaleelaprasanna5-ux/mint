@@ -79,6 +79,14 @@ describe("validateFundamentals", () => {
     ["filed before period end", company({ quarterly: [set("quarterly", "2026-09-30", { period: { ...set("quarterly", "2026-09-30").period, filedAt: "2026-09-01" } })] }), "INR", /filed before/],
     ["annual with a quarter", company({ annual: [set("annual", "2026-03-31", { period: { ...set("annual", "2026-03-31").period, fiscalQuarter: 4 } })] }), "INR", /must not have a fiscal quarter/],
     ["quarterly without a quarter", company({ quarterly: [set("quarterly", "2026-09-30", { period: { ...set("quarterly", "2026-09-30").period, fiscalQuarter: null } })] }), "INR", /needs a fiscal quarter/],
+    ["impossible calendar date", company({ annual: [set("annual", "2026-03-31", { period: { ...set("annual", "2026-03-31").period, periodEnd: "2026-02-31" } })] }), "INR", /valid calendar date/],
+    ["impossible fiscal year end", company({ fiscalYearEnd: "02-31" }), "INR", /valid fiscal year-end date/],
+    ["source filing before period end", company({
+      annual: [{
+        ...set("annual", "2026-03-31"),
+        sources: [{ accessionNumber: "0000320193-26-000026", form: "10-K", filedAt: "2026-03-01" }],
+      }],
+    }), "INR", /source filing date is before/],
     ["period type mismatch", company({ annual: [set("quarterly", "2026-09-30")] }), "INR", /listed under annual/],
     ["non-positive shares", company({ annual: [set("annual", "2026-03-31", { balance: { ...set("annual", "2026-03-31").balance!, sharesOutstanding: 0 } })] }), "INR", /sharesOutstanding must be positive/],
   ])("rejects semantically invalid data: %s", (_label, c, currency, message) => {

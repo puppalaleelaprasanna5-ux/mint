@@ -1,0 +1,125 @@
+{
+  "annualIncome": {
+    "status": "success",
+    "data": {
+      "type": "consolidated",
+      "time_period": "yearly",
+      "units_in": "crore",
+      "income_statement": [
+        {
+          "category": "revenue",
+          "history": [
+            { "period": "Mar 2026", "value": 1200 },
+            { "period": "Mar 2025", "value": 1000 }
+          ]
+        },
+        {
+          "category": "operating_profit",
+          "history": [
+            { "period": "Mar 2026", "value": 240 },
+            { "period": "Mar 2025", "value": 180 }
+          ]
+        },
+        {
+          "category": "net_profit",
+          "history": [
+            { "period": "Mar 2026", "value": 168 },
+            { "period": "Mar 2025", "value": 120 }
+          ]
+        }
+      ],
+      "full_statement": [
+        {
+          "particular": "Cash",
+          "history": [
+            { "period": "Mar 2026", "value": 200 },
+            { "period": "Mar 2025", "value": 150 }
+          ]
+        },
+        {
+          "particular": "Current Assets",
+          "history": [
+            { "period": "Mar 2026", "value": 500 },
+            { "period": "Mar 2025", "value": 400 }
+          ]
+        },
+        {
+          "particular": "Current Liabilities",
+          "history": [
+            { "period": "Mar 2026", "value": 250 },
+            { "period": "Mar 2025", "value": 200 }
+          ]
+        },
+        {
+          "particular": "Total Equity",
+          "history": [
+            { "period": "Mar 2026", "value": 600 },
+            { "period": "Mar 2025", "value": 500 }
+          ]
+        }
+      ]
+    }
+  },
+  "quarterlyIncome": {
+    "status": "success",
+    "data": {
+      "type": "consolidated",
+      "time_period": "quarterly",
+      "units_in": "crore",
+      "income_statement": [
+        {
+          "category": "revenue",
+          "history": [
+            { "period": "Jun 2026", "value": 320 },
+            { "period": "Jun 2025", "value": 280 }
+          ]
+        },
+        {
+          "category": "operating_profit",
+          "history": [
+            { "period": "Jun 2026", "value": 70 },
+            { "period": "Jun 2025", "value": 56 }
+          ]
+        },
+        {
+          "category": "net_profit",
+          "history": [
+            { "period": "Jun 2026", "value": 48 },
+            { "period": "Jun 2025", "value": 42 }
+          ]
+        }
+      ]
+    }
+  },
+  "balance": {
+    "status": "success",
+    "data": {
+      "type": "consolidated",
+      "time_period": "yearly",
+      "units_in": "crore",
+      "history": [
+        { "period": "Mar 2026", "total_asset": 1200, "total_liability": 600 },
+        { "period": "Mar 2025", "total_asset": 1000, "total_liability": 500 }
+      ],
+      "full_statement": []
+    }
+  },
+  "cashFlow": {
+    "status": "success",
+    "data": {
+      "type": "consolidated",
+      "time_period": "yearly",
+      "units_in": "crore",
+      "cash_flow": [
+        {
+          "category": "operating",
+          "history": [
+            { "period": "Mar 2026", "value": 180 },
+            { "period": "Mar 2025", "value": 140 }
+          ]
+        }
+      ],
+      "full_statement": []
+    }
+  }
+}

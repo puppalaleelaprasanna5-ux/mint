@@ -1,5 +1,6 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
+import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
 
 /**
  * Provider-independent prompt for real LLM providers (Phase 4B+). The mock provider ignores it.
@@ -32,5 +33,37 @@ export function buildStockExplanationPrompt(context: StockExplanationContext): {
   return {
     system: STOCK_EXPLANATION_SYSTEM_PROMPT,
     user: `Explain this stock's technical picture.\n\nFacts (JSON):\n${JSON.stringify(context, null, 2)}`,
+  };
+}
+
+export const FUNDAMENTALS_EXPLANATION_SYSTEM_PROMPT = `You explain Mint's precomputed financial health analysis to a beginner.
+
+Rules:
+- Use ONLY the supplied validated metrics, category scores, and scoring explanations. Do not recalculate anything.
+- Describe profitability, liquidity, leverage, efficiency, growth, and overall health using the supplied category facts.
+- Explain positive, negative, mixed, and unavailable signals in simple language without adding financial claims.
+- Do NOT include digits, number words, percentages, ratios, currency amounts, dates, source names, provider names, or filing details. Mint displays verified facts separately.
+- Do NOT give buy, sell, hold, credit, or investment recommendations.
+- Do NOT predict prices, business results, or guaranteed outcomes.
+- Do not claim unavailable data is zero or poor performance. Explain that it could not be scored.
+- Keep each explanation concise and beginner-friendly.
+
+Respond with a single JSON object exactly matching this shape, and nothing else:
+{
+  "summary": string,
+  "categories": {
+    "profitability": string,
+    "liquidity": string,
+    "leverage": string,
+    "efficiency": string,
+    "growth": string
+  },
+  "overallHealth": string
+}`;
+
+export function buildFinancialHealthExplanationPrompt(context: FinancialHealthExplanationContext): { system: string; user: string } {
+  return {
+    system: FUNDAMENTALS_EXPLANATION_SYSTEM_PROMPT,
+    user: `Explain this period's precomputed financial health analysis. The numeric facts are authoritative; do not restate them.\n\nFacts (JSON):\n${JSON.stringify(context, null, 2)}`,
   };
 }

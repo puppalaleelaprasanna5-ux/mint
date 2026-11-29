@@ -63,7 +63,7 @@ function collectStrings(value: unknown, path: string, out: { path: string; text:
   }
 }
 
-export function findPolicyViolations(explanation: StockExplanation): PolicyViolation[] {
+export function findPolicyViolations(explanation: unknown): PolicyViolation[] {
   const strings: { path: string; text: string }[] = [];
   collectStrings(explanation, "", strings);
   const violations: PolicyViolation[] = [];
