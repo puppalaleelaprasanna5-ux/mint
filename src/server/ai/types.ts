@@ -3,6 +3,7 @@ import type { StockExplanationContext } from "@/lib/ai/context";
 import type { StockExplanation } from "@/lib/ai/schema";
 import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
 import type { FinancialHealthExplanationContext, FinancialHealthExplanationFacts } from "@/lib/ai/fundamentals-context";
+import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
 import type { FundamentalAnalysisPeriodType } from "@/lib/ai/fundamentals-context";
 import type { FinancialHealthCalculation } from "@/lib/fundamentals/health-score";
 import type { FiscalPeriod } from "@/lib/fundamentals/types";
@@ -55,6 +56,10 @@ export interface AIProvider {
   generateStockExplanation(context: StockExplanationContext, options: GenerateOptions): Promise<unknown>;
   generateFinancialHealthExplanation?(
     context: FinancialHealthExplanationContext,
+    options: GenerateOptions,
+  ): Promise<unknown>;
+  generateResearchReport?(
+    context: ResearchReportGenerationContext,
     options: GenerateOptions,
   ): Promise<unknown>;
 }

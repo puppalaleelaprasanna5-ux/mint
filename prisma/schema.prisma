@@ -149,6 +149,7 @@ model Instrument {
   dataSyncs       MarketDataSync[]
   sentiments      NewsSentiment[]
   predictions     Prediction[]
+  researchReports ResearchReport[]
 
   @@unique([marketId, symbol])
   @@index([symbol])
@@ -463,4 +464,22 @@ model Prediction {
 
   @@unique([instrumentId, modelVersionId, asOf, horizonDays])
   @@index([asOf])
+}
+
+/// Completed, validated stock-research reports and their deterministic quality results.
+model ResearchReport {
+  id              String   @id @default(cuid())
+  reportId        String   @unique
+  instrumentId    String
+  reportVersion   Int
+  createdAt       DateTime @default(now())
+  origin          String /// ResearchOrigin from the stored report: real, simulated, mixed, or unavailable
+  reportJson      String /// Validated StockResearchReport JSON
+  qualityJson     String /// Deterministic Phase 6.4 quality summary JSON
+  idempotencyKey  String? /// SHA-256 digest scoped by instrument; never stores the caller's raw key
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@unique([instrumentId, idempotencyKey])
+  @@index([instrumentId, createdAt])
 }

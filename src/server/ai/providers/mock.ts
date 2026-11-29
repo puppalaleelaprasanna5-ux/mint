@@ -1,6 +1,7 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
+import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
 import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
@@ -82,6 +83,65 @@ export function mockFinancialHealthExplanation(ctx: FinancialHealthExplanationCo
   };
 }
 
+function firstAvailable(facts: ResearchReportGenerationContext["companyOverview"]["facts"]): string[] {
+  const fact = facts.find((item) => item.availability === "available" && item.classification !== "ai_interpretation");
+  return fact ? [fact.id] : [];
+}
+
+function availablePeriodGroups(
+  periods: ResearchReportGenerationContext["fundamentalAnalysis"]["periods"],
+): ResearchReportGenerationContext["fundamentalAnalysis"]["periods"] {
+  return periods.filter((group) => group.facts.some((fact) =>
+    fact.availability === "available" && fact.classification !== "ai_interpretation",
+  ));
+}
+
+export function mockResearchReportInterpretation(context: ResearchReportGenerationContext) {
+  const availableFacts = [
+    ...context.companyOverview.facts,
+    ...context.technicalAnalysis.facts,
+    ...context.fundamentalAnalysis.periods.flatMap((group) => group.facts),
+    ...context.financialHealth.periods.flatMap((group) => group.facts),
+  ].filter((fact) => fact.availability === "available" && fact.classification !== "ai_interpretation");
+  const bySection = (facts: ResearchReportGenerationContext["companyOverview"]["facts"]) =>
+    facts.some((fact) => fact.availability === "available")
+      ? {
+          text: "The supplied verified facts provide context for this section; review their limitations alongside the reported values.",
+          evidenceIds: firstAvailable(facts),
+        }
+      : null;
+  const fundamentalAnalysis = availablePeriodGroups(context.fundamentalAnalysis.periods).map((group) => ({
+    text: "The supplied financial facts describe this reporting period; unavailable fields limit how complete the picture is.",
+    evidenceIds: firstAvailable(group.facts),
+  }));
+  const financialHealth = availablePeriodGroups(context.financialHealth.periods).map((group) => ({
+    text: "The supplied health measures describe this reporting period; coverage limitations should be considered.",
+    evidenceIds: firstAvailable(group.facts),
+  }));
+  const risksAndOpportunities = context.dataQuality.conflicts.length > 0
+    ? [{
+        kind: "risk" as const,
+        text: "Conflicting evidence should be reconciled before relying on the affected conclusions.",
+        evidenceIds: context.dataQuality.conflicts[0].evidenceIds,
+      }]
+    : [];
+  return {
+    companyOverview: bySection(context.companyOverview.facts),
+    technicalAnalysis: bySection(context.technicalAnalysis.facts),
+    fundamentalAnalysis,
+    financialHealth,
+    risksAndOpportunities: risksAndOpportunities.filter((item) =>
+      item.evidenceIds.every((id) => availableFacts.some((fact) => fact.id === id)),
+    ),
+    overallConclusion: availableFacts.length > 0
+      ? {
+          text: "The available evidence offers a limited view and should be considered with its reporting context and data-quality caveats.",
+          evidenceIds: availableFacts.slice(0, 5).map((fact) => fact.id),
+        }
+      : null,
+  };
+}
+
 export class MockAIProvider implements AIProvider {
   readonly id = "mock";
   readonly name = "Mock AI (development)";
@@ -132,6 +192,29 @@ export class MockAIProvider implements AIProvider {
         });
       default:
         return JSON.stringify(mockFinancialHealthExplanation(ctx));
+    }
+  }
+
+  async generateResearchReport(ctx: ResearchReportGenerationContext, { signal }: GenerateOptions): Promise<unknown> {
+    switch (this.mode) {
+      case "error":
+        throw new AIError("PROVIDER_ERROR", "Mock provider failure");
+      case "invalid":
+        return { companyOverview: "Missing every other field" };
+      case "unsafe":
+        return JSON.stringify({
+          ...mockResearchReportInterpretation(ctx),
+          overallConclusion: {
+            text: "You should buy this stock because the price will rise.",
+            evidenceIds: firstAvailable(ctx.companyOverview.facts),
+          },
+        });
+      case "hang":
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new AIError("TIMEOUT", "Mock provider aborted")), { once: true });
+        });
+      default:
+        return JSON.stringify(mockResearchReportInterpretation(ctx));
     }
   }
 }

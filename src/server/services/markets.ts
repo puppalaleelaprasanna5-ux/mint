@@ -84,7 +84,9 @@ export async function getBenchmark(region: RegionCode) {
   return {
     instrumentId: instrument.id,
     name: instrument.name,
+    currency: instrument.currency,
     bars: history.bars,
     isSimulated: history.provenance?.isSimulated ?? true,
+    provenance: history.provenance,
   };
 }

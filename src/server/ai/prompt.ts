@@ -1,6 +1,7 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
+import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
 
 /**
  * Provider-independent prompt for real LLM providers (Phase 4B+). The mock provider ignores it.
@@ -65,5 +66,37 @@ export function buildFinancialHealthExplanationPrompt(context: FinancialHealthEx
   return {
     system: FUNDAMENTALS_EXPLANATION_SYSTEM_PROMPT,
     user: `Explain this period's precomputed financial health analysis. The numeric facts are authoritative; do not restate them.\n\nFacts (JSON):\n${JSON.stringify(context, null, 2)}`,
+  };
+}
+
+export const RESEARCH_REPORT_SYSTEM_PROMPT = `You write beginner-friendly interpretations for a stock research report.
+
+Rules:
+- Use ONLY the supplied validated evidence. Never add company facts, prices, financial metrics, news, events, sources, or causal claims.
+- Do not repeat digits, number words, dates, currency amounts, ratios, percentages, source names, provider names, or filing details in prose. The report displays sourced facts separately.
+- Every interpretation must cite one or more exact evidence IDs from the supplied context in its evidenceIds array. Never cite unavailable evidence.
+- Company overview and technical analysis each have one interpretation or null when no available evidence supports one.
+- Fundamental analysis and financial health must return one interpretation for each supplied period group that contains available evidence. Cite only facts from that exact period group. Never mix annual and quarterly periods or different reporting periods in one interpretation.
+- Risks and opportunities may be empty. Include an item only when supplied evidence supports it; do not speculate or infer future events.
+- The overall conclusion must summarize only what the supplied evidence supports. It may cite facts from different periods, but describe those periods separately and never compare them as if they were equivalent.
+- Explain relevant missing, stale, simulated, incomplete, and conflicting evidence. Do not treat missing data as zero or poor performance.
+- News is unavailable until Phase 7. Do not generate or imply news or sentiment.
+- Do not predict outcomes, give price targets, or recommend buying, selling, holding, or investing.
+- Keep each interpretation concise, neutral, and understandable to a beginner.
+
+Return one JSON object exactly matching this shape, with no other text:
+{
+  "companyOverview": { "text": string, "evidenceIds": string[] } | null,
+  "technicalAnalysis": { "text": string, "evidenceIds": string[] } | null,
+  "fundamentalAnalysis": [{ "text": string, "evidenceIds": string[] }],
+  "financialHealth": [{ "text": string, "evidenceIds": string[] }],
+  "risksAndOpportunities": [{ "kind": "risk" | "opportunity", "text": string, "evidenceIds": string[] }],
+  "overallConclusion": { "text": string, "evidenceIds": string[] } | null
+}`;
+
+export function buildResearchReportPrompt(context: ResearchReportGenerationContext): { system: string; user: string } {
+  return {
+    system: RESEARCH_REPORT_SYSTEM_PROMPT,
+    user: `Create interpretations for this validated research evidence. Evidence IDs are the only allowed citations. Keep all unavailable sections unavailable.\n\nEvidence (JSON):\n${JSON.stringify(context, null, 2)}`,
   };
 }

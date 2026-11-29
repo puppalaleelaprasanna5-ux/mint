@@ -1,7 +1,8 @@
 import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
-import { buildFinancialHealthExplanationPrompt, buildStockExplanationPrompt } from "../prompt";
+import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
+import { buildFinancialHealthExplanationPrompt, buildResearchReportPrompt, buildStockExplanationPrompt } from "../prompt";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
 /**
@@ -115,6 +116,10 @@ export class GroqProvider implements AIProvider {
 
   async generateFinancialHealthExplanation(context: FinancialHealthExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
     return this.#generate(buildFinancialHealthExplanationPrompt(context), signal);
+  }
+
+  async generateResearchReport(context: ResearchReportGenerationContext, { signal }: GenerateOptions): Promise<unknown> {
+    return this.#generate(buildResearchReportPrompt(context), signal);
   }
 
   async #generate(prompt: { system: string; user: string }, signal: AbortSignal): Promise<unknown> {

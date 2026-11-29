@@ -48,7 +48,7 @@ function collectText(value: unknown, path: string, out: { path: string; text: st
   }
 }
 
-export function findUngroundedFundamentalClaims(explanation: FinancialHealthAIInterpretation): FundamentalsContentViolation[] {
+export function findUngroundedFundamentalClaims(explanation: unknown): FundamentalsContentViolation[] {
   const strings: { path: string; text: string }[] = [];
   collectText(explanation, "", strings);
   const violations: FundamentalsContentViolation[] = [];
@@ -62,7 +62,7 @@ export function findUngroundedFundamentalClaims(explanation: FinancialHealthAIIn
   return violations;
 }
 
-export function findProhibitedFinancialClaims(explanation: FinancialHealthAIInterpretation): FundamentalsContentViolation[] {
+export function findProhibitedFinancialClaims(explanation: unknown): FundamentalsContentViolation[] {
   const strings: { path: string; text: string }[] = [];
   collectText(explanation, "", strings);
   const violations: FundamentalsContentViolation[] = [];
