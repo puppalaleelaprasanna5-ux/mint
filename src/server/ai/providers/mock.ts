@@ -2,12 +2,15 @@ import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
 import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
+import type { NewsSentimentExplanationContext } from "@/lib/ai/news-sentiment-context";
+import type { VerifiedNewsArticleContext } from "@/lib/ai/verified-news-context";
+import type { NewsEventCategory } from "@/lib/ai/news-events-schema";
 import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
 /**
- * Deterministic mock provider for development and tests. It builds a template explanation from
- * the context, so the output is always grounded in Mint's own numbers. No network, no keys.
+ * Deterministic mock provider for development and tests. It builds template or heuristic output
+ * from the supplied context. No network, no keys.
  *
  * `mode` simulates failures so callers can be tested:
  * - "ok": valid explanation        - "invalid": wrong shape    - "unsafe": violates the content policy
@@ -142,6 +145,60 @@ export function mockResearchReportInterpretation(context: ResearchReportGenerati
   };
 }
 
+function mockNewsSentiment(context: NewsSentimentExplanationContext) {
+  const text = `${context.title} ${context.description ?? ""}`.toLowerCase();
+  const positive = /\b(?:growth|grew|gain|gains|rise|rises|surge|surges|record|profit|profits|expands?|expansion|approved|wins?)\b/i.test(text);
+  const negative = /\b(?:fall|falls|decline|declines|drop|drops|loss|losses|cuts?|layoffs?|lawsuit|fine|penalty|disruption)\b/i.test(text);
+  const sentiment = positive && negative ? "mixed" : positive ? "positive" : negative ? "negative" : "neutral";
+  const phrase = context.title.slice(0, 180).trim();
+  return {
+    status: "analyzed",
+    sentiment,
+    confidence: 0.5,
+    explanation: `The supplied wording has a ${sentiment} tone.`,
+    supportingPhrases: [phrase],
+    affectedAreas: [],
+  };
+}
+
+const MOCK_EVENT_PATTERNS: { category: NewsEventCategory; pattern: RegExp }[] = [
+  { category: "earnings-results", pattern: /\b(?:earnings(?: results?)?|quarterly results|annual results|financial results)\b/i },
+  { category: "revenue-profit-change", pattern: /\b(?:revenue|sales|profits?|loss(?:es)?|margin)\b/i },
+  { category: "merger-acquisition", pattern: /\b(?:merger|acquisitions?|takeover|buyout)\b/i },
+  { category: "fundraising-investment", pattern: /\b(?:fundrais\w*|funding|investment|invested|capital raised)\b/i },
+  { category: "dividend-announcement", pattern: /\bdividends?\b/i },
+  { category: "stock-split", pattern: /\b(?:stock|share) split\b/i },
+  { category: "leadership-change", pattern: /\b(?:appoint\w*|resign\w*|steps? down|chief executive|ceo|cfo|leadership)\b/i },
+  { category: "regulatory-action", pattern: /\b(?:regulator\w*|regulatory action|approved|approval|penalt\w*|fine|sanction|ban)\b/i },
+  { category: "legal-proceeding", pattern: /\b(?:lawsuit|litigation|court case|sued|legal proceeding)\b/i },
+  { category: "contract-partnership", pattern: /\b(?:contract|partnership|partner\w*|agreement)\b/i },
+  { category: "product-launch", pattern: /\b(?:product launch|launch\w* (?:a )?(?:new )?product|unveil\w* (?:a )?(?:new )?product)\b/i },
+  { category: "business-expansion", pattern: /\b(?:expansion|expands?|new facility|new market|open\w* (?:a )?(?:new )?(?:plant|facility|office|market))\b/i },
+  { category: "debt-credit-change", pattern: /\b(?:debt|default|credit rating|downgrad\w*|upgrad\w*)\b/i },
+  { category: "layoffs", pattern: /\b(?:layoffs?|job cuts?|redundan\w*)\b/i },
+  { category: "operational-disruption", pattern: /\b(?:disruption|outage|shutdown|production halt|halt\w* production|supply chain disruption)\b/i },
+  { category: "other-corporate-development", pattern: /\b(?:restructur\w*|strategic review|corporate reorganization)\b/i },
+];
+
+function mockFinancialEvents(context: VerifiedNewsArticleContext) {
+  const text = `${context.title}\n${context.description ?? ""}`;
+  const events = MOCK_EVENT_PATTERNS.flatMap(({ category, pattern }) => {
+    const phrase = pattern.exec(text)?.[0];
+    if (!phrase) return [];
+    return [{
+      category,
+      impact: "uncertain",
+      confidence: 0.5,
+      supportingPhrases: [phrase],
+      eventDate: null,
+    }];
+  }).slice(0, 8);
+
+  return events.length > 0
+    ? { status: "events-detected", events }
+    : { status: "no-significant-event" };
+}
+
 export class MockAIProvider implements AIProvider {
   readonly id = "mock";
   readonly name = "Mock AI (development)";
@@ -154,7 +211,7 @@ export class MockAIProvider implements AIProvider {
       configured: true,
       missingEnv: [],
       isMock: true,
-      notes: ["Deterministic template output for development and tests. Not a real AI model."],
+      notes: ["Deterministic template and heuristic output for development and tests. Not a real AI model."],
     };
   }
 
@@ -215,6 +272,54 @@ export class MockAIProvider implements AIProvider {
         });
       default:
         return JSON.stringify(mockResearchReportInterpretation(ctx));
+    }
+  }
+
+  async generateNewsSentiment(ctx: NewsSentimentExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
+    switch (this.mode) {
+      case "error":
+        throw new AIError("PROVIDER_ERROR", "Mock provider failure");
+      case "invalid":
+        return { status: "analyzed", sentiment: "optimistic", confidence: 2 };
+      case "unsafe":
+        return {
+          ...mockNewsSentiment(ctx),
+          explanation: "You should buy now because the price will rise.",
+        };
+      case "hang":
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new AIError("TIMEOUT", "Mock provider aborted")), { once: true });
+        });
+      default:
+        return JSON.stringify(mockNewsSentiment(ctx));
+    }
+  }
+
+  async generateFinancialEvents(ctx: VerifiedNewsArticleContext, { signal }: GenerateOptions): Promise<unknown> {
+    switch (this.mode) {
+      case "error":
+        throw new AIError("PROVIDER_ERROR", "Mock provider failure");
+      case "invalid":
+        return { status: "events-detected", events: [{ category: "earnings", confidence: 2 }] };
+      case "unsafe":
+        return {
+          status: "events-detected",
+          events: [{
+            category: "earnings-results",
+            title: "Reported earnings event",
+            description: "You should buy now because the price will rise.",
+            impact: "potentially-positive",
+            confidence: 0.8,
+            supportingPhrases: ["quarterly earnings results"],
+            eventDate: null,
+          }],
+        };
+      case "hang":
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new AIError("TIMEOUT", "Mock provider aborted")), { once: true });
+        });
+      default:
+        return JSON.stringify(mockFinancialEvents(ctx));
     }
   }
 }

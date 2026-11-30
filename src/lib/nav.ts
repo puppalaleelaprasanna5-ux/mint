@@ -10,7 +10,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Dashboard", icon: "dashboard" },
   { href: "/explore", label: "Explore Stocks", icon: "explore" },
   { href: "/analysis", label: "AI Analysis", icon: "analysis", phase: 3 },
-  { href: "/news", label: "Market News", icon: "news", phase: 4 },
+  { href: "/news", label: "News Intelligence", icon: "news" },
   { href: "/portfolio", label: "My Portfolio", icon: "portfolio", phase: 5 },
   { href: "/paper-trading", label: "Paper Trading", icon: "paper", phase: 6 },
   { href: "/alerts", label: "Smart Alerts", icon: "alerts" },

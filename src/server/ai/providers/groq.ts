@@ -2,7 +2,15 @@ import "server-only";
 import type { StockExplanationContext } from "@/lib/ai/context";
 import type { FinancialHealthExplanationContext } from "@/lib/ai/fundamentals-context";
 import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
-import { buildFinancialHealthExplanationPrompt, buildResearchReportPrompt, buildStockExplanationPrompt } from "../prompt";
+import type { NewsSentimentExplanationContext } from "@/lib/ai/news-sentiment-context";
+import type { VerifiedNewsArticleContext } from "@/lib/ai/verified-news-context";
+import {
+  buildFinancialHealthExplanationPrompt,
+  buildNewsFinancialEventsPrompt,
+  buildNewsSentimentPrompt,
+  buildResearchReportPrompt,
+  buildStockExplanationPrompt,
+} from "../prompt";
 import { AIError, type AIProvider, type AIProviderStatus, type GenerateOptions } from "../types";
 
 /**
@@ -99,7 +107,7 @@ export class GroqProvider implements AIProvider {
       configured: Boolean(this.#apiKey),
       missingEnv: this.#apiKey ? [] : ["GROQ_API_KEY"],
       isMock: false,
-      notes: [`Model: ${this.model}`, "Sends only Mint's computed analysis facts (no price history or personal data) to Groq."],
+      notes: [`Model: ${this.model}`, "Sends only the input needed for the selected AI task; news analysis includes article titles and short descriptions."],
     };
   }
 
@@ -120,6 +128,14 @@ export class GroqProvider implements AIProvider {
 
   async generateResearchReport(context: ResearchReportGenerationContext, { signal }: GenerateOptions): Promise<unknown> {
     return this.#generate(buildResearchReportPrompt(context), signal);
+  }
+
+  async generateNewsSentiment(context: NewsSentimentExplanationContext, { signal }: GenerateOptions): Promise<unknown> {
+    return this.#generate(buildNewsSentimentPrompt(context), signal);
+  }
+
+  async generateFinancialEvents(context: VerifiedNewsArticleContext, { signal }: GenerateOptions): Promise<unknown> {
+    return this.#generate(buildNewsFinancialEventsPrompt(context), signal);
   }
 
   async #generate(prompt: { system: string; user: string }, signal: AbortSignal): Promise<unknown> {

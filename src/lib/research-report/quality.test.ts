@@ -329,6 +329,53 @@ describe("verifyResearchReportQuality", () => {
     ]));
   });
 
+  function withNews(report: StockResearchReport, basedOn: string[]): StockResearchReport {
+    const newsProvenance = (origin: "real" | "simulated"): ResearchEvidence["provenance"] => ({
+      sourceId: "news-source",
+      relatedSourceIds: [],
+      timestamp,
+      reportingPeriod: null,
+      currency: null,
+      freshness: { status: "current", asOfDate: "2026-11-28", ageDays: 1 },
+      completeness: { status: "complete", ratio: 1, present: 6, expected: 6 },
+      origin,
+    });
+    report.sources.push({ id: "news-source", name: "Example Publisher", url: "https://publisher.example.com/a", origin: "real" });
+    report.sections.newsAndSentiment = {
+      status: "available",
+      facts: [
+        { id: "news:a:headline", label: "Company news headline", classification: "verified_fact", availability: "available", value: "Example reports revenue growth", unit: null, unavailableReason: null, provenance: newsProvenance("real"), basedOn: [] },
+        { id: "news:a:sentiment", label: "News sentiment classification", classification: "ai_analysis", availability: "available", value: "positive tone (model-assessed confidence 80%)", unit: null, unavailableReason: null, provenance: newsProvenance("real"), basedOn },
+      ],
+      interpretations: [
+        { id: "news:a:sentiment-note", label: "News sentiment interpretation", classification: "ai_interpretation", availability: "available", value: "The supplied wording is positive.", unit: null, unavailableReason: null, provenance: newsProvenance("real"), basedOn: ["news:a:sentiment"] },
+      ],
+      unavailableReason: null,
+    };
+    report.provenance.origin = "mixed";
+    return report;
+  }
+
+  it("verifies integrated news intelligence and surfaces an informational summary", () => {
+    const report = withNews(makeReport(), ["news:a:headline"]);
+    report.dataQuality = qualityMetadata(report);
+    expect(validateResearchReport(report).valid).toBe(true);
+
+    const summary = verifyResearchReportQuality(report);
+    expect(summary.reportValid).toBe(true);
+    expect(summary.qualityWarnings).toContainEqual(expect.objectContaining({ code: "news_intelligence_included", severity: "info" }));
+    expect(summary.evidenceCoverage.sections.newsAndSentiment.available).toBe(2);
+    expect(summary.qualityWarnings.some((finding) => finding.code === "news_not_enabled")).toBe(false);
+  });
+
+  it("flags stored news analysis that is not linked to a verified article", () => {
+    const report = withNews(makeReport(), ["market:close"]);
+    report.dataQuality = qualityMetadata(report);
+    const summary = verifyResearchReportQuality(report);
+    expect(summary.qualityWarnings).toContainEqual(expect.objectContaining({ code: "news_analysis_unlinked", severity: "error" }));
+    expect(summary.reportValid).toBe(false);
+  });
+
   it("reports missing sections and unsafe claims as verification errors", () => {
     const missingSection = makeReport();
     delete (missingSection.sections as unknown as Record<string, unknown>).financialHealth;

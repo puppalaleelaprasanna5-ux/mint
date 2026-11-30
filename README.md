@@ -18,7 +18,8 @@ Built for one user who is learning to invest: every screen explains what it show
 | Smart Alerts | Price-above / price-below alerts: create, pause, resume, re-arm, delete; **Check now** evaluates them against the latest stored close and records triggers |
 | Market data | Upstox + Alpaca daily-history adapters, validation, duplicate-safe storage, sync audit log, simulated fallback, `npm run data:sync` and a **Sync daily history** button |
 | Settings | Provider status (which env vars are missing), coverage, sync log, stored data by source, exchange time zones / currencies / hours |
-| AI Analysis, Market News, My Portfolio, Paper Trading | Planned for Phases 3–6. These pages say "Not built yet", contain no fake data or dead buttons, and include beginner explainers |
+| Market News | Phase 7.7 provider refresh, deterministic company matching, verified-match-only AI sentiment/events, persistence, and instrument news APIs |
+| AI Analysis, My Portfolio, Paper Trading | Existing implementations and remaining roadmap items are outside this news-foundation phase |
 
 ## Requirements
 
@@ -87,6 +88,48 @@ so Mint does not request or present quarterly values for those statements. Upsto
 filing dates in these statement responses, so Mint keeps `filedAt` null. Values supplied in ₹ crore
 are normalized to whole rupees; missing figures remain null.
 
+## News sentiment service
+
+Sentiment analysis runs only for deterministic exact company-name, ticker-symbol, or explicitly supplied alias matches;
+provider search metadata alone, ambiguous matches, and unmatched stories are not analyzed. The AI
+receives only the article title, provider-supplied short description, and verified instrument identity.
+It does not receive article URLs, publisher metadata, or full article text. Supporting phrases are
+checked against the supplied text, and unsafe recommendations, price predictions, unsupported figures,
+and affected areas are withheld. Sentiment describes article wording, not stock-price movement;
+AI-reported confidence is not a measure of factual accuracy. Mock-provider output remains marked as
+simulated. The service uses the existing `AI_PROVIDER`, `GROQ_API_KEY`, and `GROQ_MODEL` configuration;
+it adds no news-specific credentials.
+
+## Financial news events
+
+The server-side event detector is independent of sentiment analysis and also requires an exact-name,
+exact-symbol, or alias match. It extracts earnings and financial changes, corporate transactions,
+capital events, dividends and splits, leadership, regulatory and legal matters, contracts, products,
+expansions, debt and credit changes, layoffs, disruptions, and other supported corporate developments.
+Mint attaches the affected instrument from the verified match; the model does not invent an identity.
+Evidence phrases must occur in the supplied title or short description. Event dates are accepted only
+as valid ISO dates that appear literally in that text; publication and retrieval timestamps are never
+used as substitutes. Mint supplies fixed category titles and derives descriptions from exact
+supporting phrases, rather than displaying model-authored prose. Impact labels describe possible
+business implications, not stock-price movement; AI confidence is not factual verification. Validated
+results are stored separately from sentiment analysis and remain marked as simulated when mock AI is used.
+
+## News API and storage
+
+News fetching is opt-in through the server-side `NEWS_PROVIDER` setting: `mock` selects deterministic
+SIMULATED articles, `gnews` selects GNews, and the default is disabled. GNews requires
+`GNEWS_API_KEY`; credentials are never returned by status or API responses. Its free tier is limited to
+100 requests per UTC day, 10 articles per request, a 12-hour delay, and a 30-day lookback, and is for
+personal/non-commercial use. Only publisher metadata and the provider's short description are stored;
+full article text is ignored. Missing publication times remain null.
+
+`GET /api/instruments/:id/news` lists stored items and supports `from`, `to`, `sentiment`, and `limit`.
+`POST /api/instruments/:id/news` refreshes through the configured provider and runs matching before
+analysis. `GET /api/instruments/:id/news/events` lists validated financial events with the same filters.
+Provider search matches remain unverified and are never sent for company-specific AI analysis. Sentiment
+and event failures are recorded independently, so one failed AI stage does not discard an article or a
+successful result from the other stage. Duplicate refreshes in one server process are coalesced.
+
 ## Scripts
 
 | Command | What it does |
@@ -108,7 +151,7 @@ are normalized to whole rupees; missing figures remain null.
 
 ```
 prisma/
-  schema.prisma          15 domain models + news↔instrument join table
+  schema.prisma          domain models, news articles, instrument matches, and per-match analysis
   migrations/            SQL migrations
   seed.ts                markets, instruments, simulated daily bars, starter watchlist
 src/
@@ -117,11 +160,13 @@ src/
   lib/                   Pure, unit-tested logic: time zones & sessions, formatting,
                          quote math, search ranking, alert rules, Zod schemas, demo generator
   lib/market-data/       Provider contracts, bar validation, provider symbol mappings
+  lib/news/              Validated news article and multi-market search contracts
   server/market-data/    Upstox + Alpaca adapters, provider registry, sync service (also used by the CLI)
+  server/news/           Provider registry, GNews/mock, deterministic matching, and URL/content deduplication
   server/                Server-only code
     db.ts                Prisma client (SQLite via better-sqlite3 driver adapter)
     http.ts              route wrapper: JSON errors, Zod/Prisma error mapping
-    services/            markets, instruments, prices, watchlists, alerts
+    services/            markets, instruments, prices, news pipeline, watchlists, alerts
   generated/prisma/      Generated Prisma client (git-ignored)
 ```
 
@@ -150,6 +195,8 @@ All responses are `{ "data": ... }` or `{ "error": { "code", "message", "details
 | GET | `/api/instruments?q=&region=&type=&limit=` | Ranked search with latest quotes |
 | GET | `/api/instruments/:id` | Instrument + latest quote |
 | GET | `/api/instruments/:id/bars?interval=1d&from=&to=&limit=` | Daily OHLCV history with provenance |
+| GET, POST | `/api/instruments/:id/news` | List stored news / refresh provider news and run verified-match analysis |
+| GET | `/api/instruments/:id/news/events` | List stored validated financial events |
 | GET, POST | `/api/watchlists` | List / create (`{ name }`) |
 | GET, PATCH, DELETE | `/api/watchlists/:id` | Get with quotes / rename or `{ isDefault: true }` / delete |
 | POST | `/api/watchlists/:id/items` | Add `{ instrumentId, note? }` |
@@ -176,6 +223,23 @@ All responses are `{ "data": ... }` or `{ "error": { "code", "message", "details
   is undocumented: Mint converts it to the New York date and rejects any bar that lands on a weekend.
 - **No app authentication.** Mint is a single-user app for your own machine. Do not expose it to the
   internet, because the sync endpoint uses your provider credentials.
+- **News has no UI yet.** Phase 7.7 adds instrument news APIs and persistence; analysis is limited to
+  validated title/short-description evidence and is not investment advice.
+- **News matching is deterministic, not semantic.** Phase 7.4 compares article titles and short
+  descriptions with exact company names, ticker symbols, and explicitly supplied aliases. GNews
+  provider-search metadata remains `search-matched`; short/common or colliding symbols, common
+  one-word company names, and colliding aliases are marked ambiguous. The `Instrument` model has no
+  alias field, so the persisted pipeline currently matches only instrument names and symbols; aliases
+  are supported by the matching service when explicitly supplied by a caller.
+- **GNews configuration.** Set `NEWS_PROVIDER=gnews` and `GNEWS_API_KEY` in the server-side `.env` to
+  enable real news searches; `NEWS_PROVIDER=mock` explicitly selects deterministic simulated items.
+  GNews free-tier requests are limited to 100 per UTC day per server process, 10 articles per request,
+  a 12-hour delay, and the last 30 days; free use is for personal/non-commercial projects. Searches
+  use the supplied company name and ticker but are
+  labelled `search-matched`, not verified company matches. GNews's country filter describes publisher
+  location, so Mint does not use it to imply an issuer's market. Descriptions and metadata only are
+  normalized; article content is ignored. The process-local quota guard cannot account for other
+  processes or survive a restart; GNews enforces its account-level quota as the final limit.
 - **Exchange holidays are not modelled** for session status or the simulated series. Provider data has no
   holiday bars, so it is unaffected.
 - Alerts are evaluated only when you press **Check now**, and only price-level alerts exist. Background

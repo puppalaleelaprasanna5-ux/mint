@@ -4,6 +4,8 @@ import type { StockExplanation } from "@/lib/ai/schema";
 import type { FinancialHealthAIInterpretation } from "@/lib/ai/fundamentals-schema";
 import type { FinancialHealthExplanationContext, FinancialHealthExplanationFacts } from "@/lib/ai/fundamentals-context";
 import type { ResearchReportGenerationContext } from "@/lib/ai/research-report-context";
+import type { NewsSentimentExplanationContext } from "@/lib/ai/news-sentiment-context";
+import type { VerifiedNewsArticleContext } from "@/lib/ai/verified-news-context";
 import type { FundamentalAnalysisPeriodType } from "@/lib/ai/fundamentals-context";
 import type { FinancialHealthCalculation } from "@/lib/fundamentals/health-score";
 import type { FiscalPeriod } from "@/lib/fundamentals/types";
@@ -60,6 +62,14 @@ export interface AIProvider {
   ): Promise<unknown>;
   generateResearchReport?(
     context: ResearchReportGenerationContext,
+    options: GenerateOptions,
+  ): Promise<unknown>;
+  generateNewsSentiment?(
+    context: NewsSentimentExplanationContext,
+    options: GenerateOptions,
+  ): Promise<unknown>;
+  generateFinancialEvents?(
+    context: VerifiedNewsArticleContext,
     options: GenerateOptions,
   ): Promise<unknown>;
 }

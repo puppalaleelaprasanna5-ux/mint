@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { UnifiedFundamentalsResponse } from "@/lib/fundamentals/api";
 import type { CompanyFundamentals } from "@/lib/fundamentals/types";
 import { validateResearchReport } from "@/lib/research-report/validate";
+import { verifyResearchReportQuality } from "@/lib/research-report/quality";
+import {
+  instrumentNewsArticleSchema,
+  type InstrumentNewsArticle,
+} from "@/lib/news/api-schema";
 import type { BarsResponseDTO, InstrumentWithQuoteDTO } from "@/lib/types";
 import { MockFundamentalsProvider } from "@/server/fundamentals/providers/mock";
 import { fundamentalsAnalysisFor } from "./fundamentals-analysis";
@@ -122,9 +127,78 @@ function dependencies(
     getBars: async () => history,
     getBenchmark: async () => null,
     getFundamentals: async () => fundamentals,
+    getNews: async () => ({ instrumentId: ID, articles: [], total: 0 }),
     now: () => now,
     ...override,
   };
+}
+
+function newsArticle(overrides: Record<string, unknown> = {}): InstrumentNewsArticle {
+  return instrumentNewsArticleSchema.parse({
+    id: "news-article-1",
+    title: "Tata Consultancy Services reports revenue growth",
+    summary: "TCS announces strong quarterly revenue and new contracts.",
+    publisher: { name: "Example Publisher", url: "https://publisher.example.com" },
+    originalUrl: "https://publisher.example.com/news/tcs-1",
+    author: "Example Author",
+    publishedAt: "2026-11-28T10:00:00.000Z",
+    updatedAt: null,
+    regions: ["IN"],
+    language: "en",
+    provenance: { providerId: "test-news", origin: "real", retrievedAt: "2026-11-29T09:00:00.000Z" },
+    freshness: { status: "fresh", ageMs: 0 },
+    matching: {
+      classification: "exact-name",
+      evidence: [{ type: "exact-name", term: "Tata Consultancy Services" }],
+    },
+    relatedInstruments: [{
+      id: ID,
+      symbol: "TCS",
+      name: "Tata Consultancy Services",
+      market: "NSE",
+      region: "IN",
+      classification: "exact-name",
+    }],
+    sentiment: {
+      status: "ok",
+      label: "positive",
+      confidence: 0.8,
+      interpretation: {
+        status: "analyzed",
+        sentiment: "positive",
+        confidence: 0.8,
+        explanation: "The supplied wording is positive.",
+        supportingPhrases: ["revenue growth"],
+        affectedAreas: [],
+      },
+      provider: "Mock AI",
+      isMock: false,
+      generatedAt: "2026-11-29T09:00:00.000Z",
+    },
+    financialEvents: {
+      status: "events-detected",
+      events: [{
+        category: "revenue-profit-change",
+        title: "Revenue or profit change",
+        description: "The article reports revenue growth.",
+        impact: "potentially-positive",
+        confidence: 0.7,
+        supportingPhrases: ["revenue growth"],
+        eventDate: null,
+        affectedInstrument: {
+          instrumentId: ID,
+          symbol: "TCS",
+          companyName: "Tata Consultancy Services",
+          market: "NSE",
+          region: "IN",
+        },
+      }],
+      provider: "Mock AI",
+      isMock: false,
+      generatedAt: "2026-11-29T09:00:00.000Z",
+    },
+    ...overrides,
+  });
 }
 
 async function successfulFundamentals(): Promise<UnifiedFundamentalsResponse> {
@@ -309,5 +383,119 @@ describe("researchDataAggregationFor", () => {
       code: "BAD_REQUEST",
     });
     expect(getInstrument).not.toHaveBeenCalled();
+  });
+
+  it("integrates verified company news with article facts, sentiment, events, and provenance", async () => {
+    const history = makeBars();
+    const instrument = makeInstrument(history);
+    const fundamentals = await successfulFundamentals();
+    const report = await researchDataAggregationFor(ID, dependencies(instrument, history, fundamentals, NOW, {
+      getNews: async () => ({ instrumentId: ID, articles: [newsArticle()], total: 1 }),
+    }));
+
+    const news = report.sections.newsAndSentiment;
+    expect(news.status).toBe("available");
+    const headline = news.facts.find((fact) => fact.id.endsWith(":headline"));
+    expect(headline).toMatchObject({
+      classification: "verified_fact",
+      value: "Tata Consultancy Services reports revenue growth",
+      provenance: { origin: "real", freshness: { status: "current" } },
+    });
+    const sentimentFact = news.facts.find((fact) => fact.id.endsWith(":sentiment"));
+    expect(sentimentFact?.classification).toBe("ai_analysis");
+    expect(sentimentFact?.basedOn).toEqual([headline?.id]);
+    expect(news.facts.some((fact) => fact.id.includes(":event:"))).toBe(true);
+    const note = news.interpretations.find((item) => item.id.endsWith(":sentiment-note"));
+    expect(note).toMatchObject({ classification: "ai_interpretation", availability: "available" });
+    expect(note?.basedOn).toEqual([sentimentFact?.id]);
+    expect(report.sources.some((source) => source.url === "https://publisher.example.com/news/tcs-1")).toBe(true);
+
+    const validation = validateResearchReport(report);
+    expect(validation.valid).toBe(true);
+    const quality = verifyResearchReportQuality(report);
+    expect(quality.qualityWarnings.some((finding) => finding.code === "news_intelligence_included")).toBe(true);
+    expect(quality.qualityWarnings.some((finding) => finding.severity === "error")).toBe(false);
+  });
+
+  it("excludes ambiguous, unmatched, and search-only matches from verified news evidence", async () => {
+    const history = makeBars();
+    const instrument = makeInstrument(history);
+    const fundamentals = await successfulFundamentals();
+    const excluded = (["ambiguous", "unmatched", "search-matched"] as const).map((classification, index) =>
+      newsArticle({
+        id: `news-${classification}`,
+        originalUrl: `https://publisher.example.com/news/${classification}-${index}`,
+        matching: { classification, evidence: [{ type: "search-matched", term: "shares" }] },
+        relatedInstruments: [{
+          id: ID, symbol: "TCS", name: "Tata Consultancy Services", market: "NSE", region: "IN", classification,
+        }],
+      }),
+    );
+    const report = await researchDataAggregationFor(ID, dependencies(instrument, history, fundamentals, NOW, {
+      getNews: async () => ({ instrumentId: ID, articles: excluded, total: excluded.length }),
+    }));
+
+    expect(report.sections.newsAndSentiment.status).toBe("unavailable");
+    expect(report.sections.newsAndSentiment.facts.every((fact) => fact.id === "news:unavailable")).toBe(true);
+    expect(validateResearchReport(report).valid).toBe(true);
+  });
+
+  it("marks simulated news and flags stale articles without relabeling them", async () => {
+    const history = makeBars();
+    const instrument = makeInstrument(history);
+    const fundamentals = await successfulFundamentals();
+    const simulatedStale = newsArticle({
+      provenance: { providerId: "mint-mock-news", origin: "mock", retrievedAt: "2026-01-02T09:00:00.000Z" },
+      publishedAt: "2026-01-01T10:00:00.000Z",
+      freshness: { status: "stale", ageMs: 1_000 * 60 * 60 * 24 * 300 },
+      sentiment: {
+        status: "ok", label: "positive", confidence: 0.8,
+        interpretation: {
+          status: "analyzed", sentiment: "positive", confidence: 0.8,
+          explanation: "The supplied wording is positive.", supportingPhrases: ["revenue growth"], affectedAreas: [],
+        },
+        provider: "Mock AI", isMock: true, generatedAt: "2026-01-02T09:00:00.000Z",
+      },
+      financialEvents: { status: "no-significant-event", events: [], provider: "Mock AI", isMock: true, generatedAt: "2026-01-02T09:00:00.000Z" },
+    });
+    const report = await researchDataAggregationFor(ID, dependencies(instrument, history, fundamentals, NOW, {
+      getNews: async () => ({ instrumentId: ID, articles: [simulatedStale], total: 1 }),
+    }));
+
+    const headline = report.sections.newsAndSentiment.facts.find((fact) => fact.id.endsWith(":headline"));
+    expect(headline?.provenance.origin).toBe("simulated");
+    expect(headline?.provenance.freshness.status).toBe("stale");
+    expect(report.dataQuality?.simulatedEvidenceIds).toContain(headline?.id);
+    expect(report.dataQuality?.staleEvidenceIds).toContain(headline?.id);
+    expect(validateResearchReport(report).valid).toBe(true);
+  });
+
+  it("deduplicates repeated news and preserves a successful stage when the other AI stage fails", async () => {
+    const history = makeBars();
+    const instrument = makeInstrument(history);
+    const fundamentals = await successfulFundamentals();
+    const duplicate = newsArticle({ id: "news-duplicate", originalUrl: "https://publisher.example.com/news/tcs-1?utm_source=x" });
+    const failedSentiment = newsArticle({
+      id: "news-failed-sentiment",
+      originalUrl: "https://publisher.example.com/news/tcs-2",
+      title: "Tata Consultancy Services announces a new partnership",
+      summary: "TCS signs a multi-year partnership agreement.",
+      sentiment: {
+        status: "error", label: null, confidence: null, interpretation: null,
+        provider: "Mock AI", isMock: false, generatedAt: null,
+      },
+    });
+    const report = await researchDataAggregationFor(ID, dependencies(instrument, history, fundamentals, NOW, {
+      getNews: async () => ({ instrumentId: ID, articles: [newsArticle(), duplicate, failedSentiment], total: 3 }),
+    }));
+
+    const headlines = report.sections.newsAndSentiment.facts.filter((fact) => fact.id.endsWith(":headline"));
+    expect(headlines).toHaveLength(2);
+    const failedNote = report.sections.newsAndSentiment.interpretations.find((item) =>
+      item.availability === "unavailable" && item.id.endsWith(":sentiment-note"),
+    );
+    expect(failedNote?.classification).toBe("ai_interpretation");
+    expect(report.sections.newsAndSentiment.status).toBe("partial");
+    expect(validateResearchReport(report).valid).toBe(true);
   });
 });

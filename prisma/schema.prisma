@@ -377,32 +377,71 @@ model PaperOrder {
 // ───────────────────────────── News & AI ─────────────────────────────
 
 model NewsArticle {
-  id          String   @id @default(cuid())
-  url         String   @unique
-  title       String
-  summary     String?
-  publisher   String
-  source      String /// Provider identifier
-  region      Region?
-  publishedAt DateTime
-  fetchedAt   DateTime @default(now())
+  id            String   @id @default(cuid())
+  url           String   @unique /// Original publisher URL
+  canonicalUrl  String?  @unique /// Normalized URL used for duplicate prevention
+  fingerprint   String?  @unique /// Stable title/summary/date fingerprint
+  title         String
+  summary       String?
+  publisher     String
+  publisherUrl  String?
+  author        String?
+  source        String /// Provider identifier
+  origin        String? /// "real" | "mock"; null for legacy rows with unknown provenance
+  region        Region? /// Legacy primary region
+  regionsJson   String? /// JSON array for articles associated with multiple markets
+  publishedAt   DateTime?
+  updatedAt     DateTime?
+  language      String?
+  fetchedAt     DateTime @default(now()) /// First retrieval time
+  lastFetchedAt DateTime @default(now()) /// Most recent duplicate-safe provider retrieval
 
   instruments NewsArticleInstrument[]
   sentiments  NewsSentiment[]
 
   @@index([publishedAt])
+  @@index([lastFetchedAt])
 }
 
 /// Join table: which instruments an article mentions.
 model NewsArticleInstrument {
-  articleId    String
-  instrumentId String
+  articleId       String
+  instrumentId    String
+  classification  String? /// Deterministic matching result
+  evidenceJson    String? /// JSON array of matching evidence
+  analysis        NewsArticleAnalysis?
 
   article    NewsArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
   instrument Instrument  @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
 
   @@id([articleId, instrumentId])
   @@index([instrumentId])
+}
+
+/// Independent sentiment and event-detection outcomes for one article/instrument relationship.
+/// JSON payloads hold validated short descriptions/evidence only, never full article text.
+model NewsArticleAnalysis {
+  articleId             String
+  instrumentId          String
+  sentimentStatus       String   @default("pending")
+  sentimentLabel        String?
+  sentimentConfidence   Float?
+  sentimentJson         String? /// Validated AI interpretation JSON
+  sentimentProvider     String?
+  sentimentIsMock       Boolean?
+  sentimentGeneratedAt  DateTime?
+  eventStatus           String   @default("pending")
+  eventsJson            String? /// Validated financial event array JSON
+  eventProvider         String?
+  eventIsMock           Boolean?
+  eventGeneratedAt      DateTime?
+  updatedAt             DateTime @updatedAt
+
+  articleInstrument NewsArticleInstrument @relation(fields: [articleId, instrumentId], references: [articleId, instrumentId], onDelete: Cascade)
+
+  @@id([articleId, instrumentId])
+  @@index([instrumentId, sentimentLabel])
+  @@index([instrumentId, eventStatus])
 }
 
 model NewsSentiment {

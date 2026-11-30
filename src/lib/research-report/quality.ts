@@ -679,13 +679,6 @@ function addReportWarnings(report: StockResearchReport, summary: ResearchReportQ
       evidenceIds: [],
     });
   }
-  if (report.sections.newsAndSentiment.status !== "unavailable") addFinding(summary, {
-    code: "news_not_enabled",
-    severity: "error",
-    path: "sections.newsAndSentiment",
-    message: "News and sentiment must remain unavailable until Phase 7.",
-    evidenceIds: report.sections.newsAndSentiment.facts.map((item) => item.id),
-  });
   if (report.sections.risksAndOpportunities.status === "unavailable") addFinding(summary, {
     code: "section_unavailable",
     severity: "warning",
@@ -699,6 +692,58 @@ function addReportWarnings(report: StockResearchReport, summary: ResearchReportQ
     path: "overallConclusion",
     message: report.overallConclusion.unavailableReason ?? "The overall conclusion is unavailable.",
     evidenceIds: [],
+  });
+}
+
+function newsIntelligenceFindings(report: StockResearchReport, summary: ResearchReportQualitySummary): void {
+  const section = report.sections.newsAndSentiment;
+  const articleFacts = section.facts.filter((fact) =>
+    fact.classification === "verified_fact" &&
+    fact.availability === "available" &&
+    /^news:[^:]+:headline$/.test(fact.id),
+  );
+  if (articleFacts.length === 0) return;
+  const availableArticleIds = new Set(articleFacts.map((fact) => fact.id));
+
+  for (const fact of section.facts) {
+    if (fact.classification !== "ai_analysis" || fact.availability !== "available") continue;
+    const citesArticle = fact.basedOn.some((id) => availableArticleIds.has(id));
+    if (!citesArticle || fact.provenance.sourceId === null) {
+      addFinding(summary, {
+        code: "news_analysis_unlinked",
+        severity: "error",
+        path: "sections.newsAndSentiment",
+        message: "A stored news analysis item is missing a verified article citation or source provenance.",
+        evidenceIds: [fact.id],
+      });
+    }
+  }
+
+  const staleArticleIds = articleFacts
+    .filter((fact) => fact.provenance.freshness.status === "stale")
+    .map((fact) => fact.id)
+    .sort();
+  const simulatedArticleIds = articleFacts
+    .filter((fact) => fact.provenance.origin === "simulated")
+    .map((fact) => fact.id)
+    .sort();
+  if (staleArticleIds.length) {
+    addFinding(summary, {
+      code: "stale_news",
+      severity: "warning",
+      path: "sections.newsAndSentiment",
+      message: "Some included news articles are stale; confirm they still reflect the current situation.",
+      evidenceIds: staleArticleIds,
+    });
+  }
+  addFinding(summary, {
+    code: "news_intelligence_included",
+    severity: "info",
+    path: "sections.newsAndSentiment",
+    message: `The report includes ${articleFacts.length} verified company news article${articleFacts.length === 1 ? "" : "s"}` +
+      `${simulatedArticleIds.length ? `, ${simulatedArticleIds.length} simulated` : ""}` +
+      `${staleArticleIds.length ? `, ${staleArticleIds.length} stale` : ""}. News items are AI-assisted summaries of article text, not independently verified facts.`,
+    evidenceIds: articleFacts.map((fact) => fact.id),
   });
 }
 
@@ -852,6 +897,7 @@ export function verifyResearchReportQuality(input: unknown): ResearchReportQuali
   addExplicitConflicts(report, summary);
   detectConflictingValues(factualEvidence(report), summary);
   detectOpposingGrowthSignals(report, summary);
+  newsIntelligenceFindings(report, summary);
 
   summary.reportValid = validation.valid &&
     !summary.qualityWarnings.some((finding) => finding.severity === "error");

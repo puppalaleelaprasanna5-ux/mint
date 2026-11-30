@@ -117,7 +117,7 @@ const valueSchema = z.union([
 export const researchEvidenceSchema = z.object({
   id: idSchema,
   label: z.string().trim().min(1).max(160),
-  classification: z.enum(["verified_fact", "calculated_metric", "ai_interpretation"]),
+  classification: z.enum(["verified_fact", "calculated_metric", "ai_analysis", "ai_interpretation"]),
   availability: z.enum(["available", "unavailable"]),
   value: valueSchema.nullable(),
   unit: z.string().trim().min(1).max(40).nullable(),
@@ -147,7 +147,7 @@ export const researchEvidenceSchema = z.object({
     }
   }
 
-  if (evidence.classification === "ai_interpretation") {
+  if (evidence.classification === "ai_interpretation" || evidence.classification === "ai_analysis") {
     if (typeof evidence.value !== "string" && evidence.availability === "available") {
       context.addIssue({ code: "custom", path: ["value"], message: "AI interpretations must be text." });
     }

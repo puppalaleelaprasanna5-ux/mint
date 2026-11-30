@@ -394,7 +394,13 @@ export function ResearchReportSnapshotView({ stored }: { stored: StoredResearchR
           evidenceById={evidenceById}
           sectionNameByEvidenceId={sectionNameByEvidenceId}
         />
-        <UnavailableNewsSection section={report.sections.newsAndSentiment} />
+        <ReportSectionCard
+          title="News intelligence"
+          section={report.sections.newsAndSentiment}
+          sources={sources}
+          evidenceById={evidenceById}
+          sectionNameByEvidenceId={sectionNameByEvidenceId}
+        />
         <ConclusionSection
           conclusion={report.overallConclusion}
           sources={sources}
@@ -597,18 +603,6 @@ function RisksSection({
             />
           </div>
         ))}
-      </div>
-    </Card>
-  );
-}
-
-function UnavailableNewsSection({ section }: { section: ResearchSection }) {
-  return (
-    <Card>
-      <CardHeader title="News and sentiment" subtitle="Planned for Phase 7" right={<StatusBadge status="unavailable" />} />
-      <div className="p-4 sm:p-5">
-        <UnavailableReason reason={section.unavailableReason ?? "News integration is unavailable until Phase 7."} />
-        <p className="mt-2 text-xs text-muted">No news items or sentiment have been inferred for this report.</p>
       </div>
     </Card>
   );
@@ -836,7 +830,13 @@ function QualityMetric({ label, value }: { label: string; value: string }) {
 }
 
 function EvidenceKindBadge({ classification }: { classification: ResearchEvidence["classification"] }) {
-  const label = classification === "verified_fact" ? "Verified fact" : classification === "calculated_metric" ? "Calculated" : "AI interpretation";
+  const label = classification === "verified_fact"
+    ? "Verified fact"
+    : classification === "calculated_metric"
+      ? "Calculated"
+      : classification === "ai_analysis"
+        ? "AI analysis"
+        : "AI interpretation";
   return <span className="rounded-full border border-line-strong px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-muted">{label}</span>;
 }
 

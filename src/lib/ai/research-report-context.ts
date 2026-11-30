@@ -38,8 +38,9 @@ export interface ResearchReportGenerationContext {
     unavailableReason: string | null;
   };
   newsAndSentiment: {
-    status: "unavailable";
-    unavailableReason: string;
+    status: ResearchSection["status"];
+    articleCount: number;
+    note: string;
   };
 }
 
@@ -96,8 +97,11 @@ export function researchReportGenerationContextFor(report: StockResearchReport):
       unavailableReason: report.sections.financialHealth.unavailableReason,
     },
     newsAndSentiment: {
-      status: "unavailable",
-      unavailableReason: report.sections.newsAndSentiment.unavailableReason ?? "News integration is unavailable until Phase 7.",
+      status: report.sections.newsAndSentiment.status,
+      articleCount: report.sections.newsAndSentiment.facts.filter((fact) =>
+        fact.id.endsWith(":headline") && fact.availability === "available",
+      ).length,
+      note: "News, sentiment, and events are compiled separately and already included in the report. Do not generate, restate, or imply them in your output.",
     },
   };
 }

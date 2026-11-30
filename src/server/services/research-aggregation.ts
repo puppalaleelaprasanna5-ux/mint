@@ -1,4 +1,10 @@
 import "server-only";
+import { createHash } from "node:crypto";
+import { findPolicyViolations } from "@/lib/ai/schema";
+import {
+  findProhibitedFinancialClaims,
+  findUngroundedFundamentalClaims,
+} from "@/lib/ai/fundamentals-schema";
 import {
   BALANCE_FIELDS,
   CASH_FLOW_FIELDS,
@@ -18,11 +24,18 @@ import type {
   ResearchDataQuality,
   StockResearchReport,
 } from "@/lib/research-report/schema";
+import {
+  type InstrumentNewsArticle,
+  type InstrumentNewsList,
+} from "@/lib/news/api-schema";
+import type { NewsArticle } from "@/lib/news/schema";
+import { canonicalizeNewsUrl, newsArticleFingerprint } from "@/server/news/dedupe";
 import { validateResearchReport, deriveResearchReportOrigin } from "@/lib/research-report/validate";
 import type { BarsResponseDTO, InstrumentWithQuoteDTO } from "@/lib/types";
 import type { FinancialHealthExplanationResult } from "@/server/ai/types";
 import { badRequest, HttpError } from "@/server/http";
 import { getDailyBars } from "./prices";
+import { listNewsForInstrument } from "./news";
 import { getInstrumentWithQuote } from "./instruments";
 import { getBenchmark } from "./markets";
 import { technicalAnalysisFor } from "./analysis";
@@ -49,6 +62,7 @@ export interface ResearchAggregationDependencies {
     instrument: InstrumentWithQuoteDTO,
     now: Date,
   ) => Promise<UnifiedFundamentalsResponse>;
+  getNews?: (id: string) => Promise<InstrumentNewsList>;
   now?: () => Date;
 }
 
@@ -72,6 +86,370 @@ interface DataConflict {
 
 function safeIdPart(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9._:-]/g, "-").replace(/-+/g, "-").slice(0, 60) || "unknown";
+}
+
+const VERIFIED_NEWS_MATCHES = new Set(["exact-name", "exact-symbol", "alias-match"]);
+const REPORT_NEWS_LIMIT = 10;
+
+function stableNewsKey(articleId: string): string {
+  return createHash("sha256").update(articleId, "utf8").digest("hex").slice(0, 20);
+}
+
+function newsFreshness(article: InstrumentNewsArticle, now: Date): Freshness {
+  const asOfDate = article.provenance.retrievedAt.slice(0, 10);
+  const ageDays = article.freshness.ageMs === null
+    ? null
+    : Math.floor(article.freshness.ageMs / DAY_MS);
+  if (article.freshness.status === "unknown" || ageDays === null || asOfDate > now.toISOString().slice(0, 10)) {
+    return { status: "unknown", asOfDate: null, ageDays: null };
+  }
+  return {
+    status: article.freshness.status === "stale" ? "stale" : "current",
+    asOfDate,
+    ageDays,
+  };
+}
+
+function newsCompleteness(article: InstrumentNewsArticle): ResearchCompleteness {
+  const present = [
+    article.title,
+    article.summary,
+    article.publisher.name,
+    article.originalUrl,
+    article.publishedAt,
+    article.provenance.retrievedAt,
+  ].filter((value) => value !== null).length;
+  return countCompleteness(present, 6);
+}
+
+function newsArticleForDedupe(article: InstrumentNewsArticle): NewsArticle {
+  return {
+    title: article.title,
+    summary: article.summary,
+    publisher: article.publisher,
+    originalUrl: article.originalUrl,
+    author: article.author,
+    publishedAt: article.publishedAt,
+    updatedAt: article.updatedAt,
+    relatedInstruments: article.relatedInstruments.map((instrument) => ({
+      instrumentId: instrument.id,
+      symbol: instrument.symbol,
+      companyName: instrument.name,
+      market: instrument.market,
+      region: instrument.region,
+    })),
+    regions: article.regions,
+    language: article.language,
+    provenance: {
+      providerId: article.provenance.providerId,
+      origin: article.provenance.origin === "mock" ? "mock" : "real",
+      retrievedAt: article.provenance.retrievedAt,
+    },
+  };
+}
+
+function articleSourceId(articleKey: string, origin: "real" | "simulated"): string {
+  return `news-article:${articleKey}:${origin}`;
+}
+
+function analysisSourceId(
+  kind: "sentiment" | "events",
+  articleKey: string,
+  origin: "real" | "simulated",
+): string {
+  return `news-${kind}:${articleKey}:${origin}`;
+}
+
+function articleMatchesInstrument(
+  article: InstrumentNewsArticle,
+  instrument: InstrumentWithQuoteDTO,
+): boolean {
+  const classification = article.matching.classification;
+  return VERIFIED_NEWS_MATCHES.has(classification) &&
+    article.matching.evidence.some((item) => item.type === classification) &&
+    article.relatedInstruments.some((related) =>
+      related.id === instrument.id &&
+      related.symbol.toUpperCase() === instrument.symbol.toUpperCase() &&
+      related.market.toUpperCase() === instrument.market.code.toUpperCase() &&
+      related.region === instrument.market.region &&
+      related.classification === classification,
+    );
+}
+
+function newsEvidenceContext(
+  timestamp: string,
+  sourceId: string,
+  origin: "real" | "simulated",
+  article: InstrumentNewsArticle,
+  now: Date,
+): EvidenceContext {
+  return sourceContext(timestamp, sourceId, origin, {
+    freshness: newsFreshness(article, now),
+    completeness: newsCompleteness(article),
+  });
+}
+
+function storedNewsInterpretation(
+  id: string,
+  label: string,
+  value: string,
+  evidenceIds: string[],
+  sourceId: string,
+  origin: "real" | "simulated",
+  timestamp: string,
+  freshness: Freshness,
+  completeness: ResearchCompleteness,
+): ResearchEvidence {
+  return {
+    id,
+    label,
+    classification: "ai_interpretation",
+    availability: "available",
+    value,
+    unit: null,
+    unavailableReason: null,
+    provenance: {
+      sourceId,
+      relatedSourceIds: [],
+      timestamp,
+      reportingPeriod: null,
+      currency: null,
+      freshness,
+      completeness,
+      origin,
+    },
+    basedOn: evidenceIds,
+  };
+}
+
+function unavailableNewsAnalysis(
+  id: string,
+  label: string,
+  reason: string,
+  timestamp: string,
+  freshness: Freshness,
+  completeness: ResearchCompleteness,
+): ResearchEvidence {
+  return {
+    ...unavailableEvidence(id, label, reason, timestamp, { freshness, completeness }),
+    classification: "ai_interpretation",
+  };
+}
+
+function newsAnalysisFailureReason(
+  status: string,
+  kind: "sentiment" | "event",
+): string {
+  if (status === "insufficient-evidence") return `Stored ${kind} analysis reported insufficient article evidence.`;
+  if (status === "disabled" || status === "not-analyzed" || status === "pending") {
+    return `Stored ${kind} analysis is ${status}; the article is retained without an interpretation.`;
+  }
+  return `Stored ${kind} analysis failed validation or was unavailable; the article is retained without an interpretation.`;
+}
+
+/** The same content-policy guard the report applies to AI interpretations, used before surfacing stored news prose. */
+function isSafeNewsInterpretation(text: string): boolean {
+  return findPolicyViolations(text).length === 0 &&
+    findProhibitedFinancialClaims(text).length === 0 &&
+    findUngroundedFundamentalClaims(text).length === 0 &&
+    !/\b(?:according to|as reported by|reported by|provided by)\s+[A-Z][A-Za-z0-9&.-]+/i.test(text) &&
+    !/\b(?:because|due to|caused by|resulted from|led to)\b/i.test(text);
+}
+
+function newsAnalysisEvidence(
+  id: string,
+  label: string,
+  value: string,
+  basedOn: string[],
+  sourceId: string,
+  origin: "real" | "simulated",
+  timestamp: string,
+  freshness: Freshness,
+  completeness: ResearchCompleteness,
+): ResearchEvidence {
+  return {
+    id,
+    label,
+    classification: "ai_analysis",
+    availability: "available",
+    value: value.slice(0, 4000),
+    unit: null,
+    unavailableReason: null,
+    provenance: {
+      sourceId,
+      relatedSourceIds: [],
+      timestamp,
+      reportingPeriod: null,
+      currency: null,
+      freshness,
+      completeness,
+      origin,
+    },
+    basedOn,
+  };
+}
+
+function dedupeReportArticles(articles: InstrumentNewsArticle[]): InstrumentNewsArticle[] {
+  const seenUrls = new Set<string>();
+  const seenFingerprints = new Set<string>();
+  const unique: InstrumentNewsArticle[] = [];
+  for (const article of articles) {
+    let canonicalUrl: string;
+    let fingerprint: string;
+    try {
+      canonicalUrl = canonicalizeNewsUrl(article.originalUrl);
+      fingerprint = newsArticleFingerprint(newsArticleForDedupe(article));
+    } catch {
+      continue;
+    }
+    if (seenUrls.has(canonicalUrl) || seenFingerprints.has(fingerprint)) continue;
+    seenUrls.add(canonicalUrl);
+    seenFingerprints.add(fingerprint);
+    unique.push(article);
+  }
+  return unique;
+}
+
+/**
+ * Turns stored, company-matched news into verified article facts, AI-analysis facts (sentiment,
+ * events), and AI interpretations. Only verified matches with trustworthy provenance are included;
+ * ambiguous, unmatched, and search-only matches are excluded upstream by {@link articleMatchesInstrument}.
+ */
+function addNewsEvidence(
+  instrument: InstrumentWithQuoteDTO,
+  articles: InstrumentNewsArticle[],
+  timestamp: string,
+  registry: SourceRegistry,
+  now: Date,
+): ResearchEvidence[] {
+  const verified = articles.filter((article) =>
+    (article.provenance.origin === "real" || article.provenance.origin === "mock") &&
+    articleMatchesInstrument(article, instrument),
+  );
+  const unique = dedupeReportArticles(verified).sort((left, right) => {
+    const leftTime = left.publishedAt ?? left.provenance.retrievedAt;
+    const rightTime = right.publishedAt ?? right.provenance.retrievedAt;
+    if (leftTime !== rightTime) return leftTime < rightTime ? 1 : -1;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+  const selected = unique.slice(0, REPORT_NEWS_LIMIT);
+  const evidence: ResearchEvidence[] = [];
+
+  for (const article of selected) {
+    const origin = article.provenance.origin === "mock" ? "simulated" : "real";
+    const key = stableNewsKey(article.id);
+    const articleSourceKey = articleSourceId(key, origin);
+    registerSource(registry, {
+      id: articleSourceKey,
+      name: article.publisher.name.slice(0, 160),
+      url: article.originalUrl,
+      origin,
+      reference: "Published news article",
+      publishedAt: article.publishedAt ? article.publishedAt.slice(0, 10) : null,
+    });
+    const freshness = newsFreshness(article, now);
+    const completeness = newsCompleteness(article);
+    const headlineId = `news:${key}:headline`;
+    evidence.push(availableEvidence(
+      headlineId,
+      "Company news headline",
+      "verified_fact",
+      article.title,
+      null,
+      newsEvidenceContext(article.provenance.retrievedAt, articleSourceKey, origin, article, now),
+    ));
+
+    const sentiment = article.sentiment;
+    if (sentiment.status === "ok" && sentiment.interpretation?.status === "analyzed") {
+      const sentimentOrigin = sentiment.isMock ? "simulated" : "real";
+      const sentimentSource = analysisSourceId("sentiment", key, sentimentOrigin);
+      registerSource(registry, {
+        id: sentimentSource,
+        name: (sentiment.provider ?? "News sentiment analysis").slice(0, 160),
+        url: null,
+        origin: sentimentOrigin,
+        reference: "AI sentiment analysis of supplied article text",
+        publishedAt: sentiment.generatedAt ? sentiment.generatedAt.slice(0, 10) : null,
+      });
+      const sentimentTimestamp = sentiment.generatedAt ?? article.provenance.retrievedAt;
+      const sentimentFactId = `news:${key}:sentiment`;
+      const confidencePercent = Math.round(sentiment.interpretation.confidence * 100);
+      evidence.push(newsAnalysisEvidence(
+        sentimentFactId,
+        "News sentiment classification",
+        `${sentiment.interpretation.sentiment} tone (model-assessed confidence ${confidencePercent}%)`,
+        [headlineId],
+        sentimentSource,
+        sentimentOrigin,
+        sentimentTimestamp,
+        freshness,
+        completeness,
+      ));
+      const explanation = sentiment.interpretation.explanation;
+      evidence.push(isSafeNewsInterpretation(explanation)
+        ? storedNewsInterpretation(
+            `news:${key}:sentiment-note`,
+            "News sentiment interpretation",
+            explanation,
+            [sentimentFactId],
+            sentimentSource,
+            sentimentOrigin,
+            sentimentTimestamp,
+            freshness,
+            completeness,
+          )
+        : unavailableNewsAnalysis(
+            `news:${key}:sentiment-note`,
+            "News sentiment interpretation",
+            "The stored sentiment explanation was withheld because it did not meet the report content policy.",
+            timestamp,
+            freshness,
+            completeness,
+          ));
+    } else if (sentiment.status === "insufficient-evidence" || sentiment.status === "error" || sentiment.status === "pending") {
+      evidence.push(unavailableNewsAnalysis(
+        `news:${key}:sentiment-note`,
+        "News sentiment interpretation",
+        newsAnalysisFailureReason(sentiment.status, "sentiment"),
+        timestamp,
+        freshness,
+        completeness,
+      ));
+    }
+
+    if (article.financialEvents.status === "events-detected") {
+      const eventsOrigin = article.financialEvents.isMock ? "simulated" : "real";
+      const eventsSource = analysisSourceId("events", key, eventsOrigin);
+      const eventsTimestamp = article.financialEvents.generatedAt ?? article.provenance.retrievedAt;
+      let registered = false;
+      article.financialEvents.events.slice(0, 8).forEach((event, index) => {
+        if (!registered) {
+          registerSource(registry, {
+            id: eventsSource,
+            name: (article.financialEvents.provider ?? "News financial-event detection").slice(0, 160),
+            url: null,
+            origin: eventsOrigin,
+            reference: "AI financial-event detection from supplied article text",
+            publishedAt: article.financialEvents.generatedAt ? article.financialEvents.generatedAt.slice(0, 10) : null,
+          });
+          registered = true;
+        }
+        evidence.push(newsAnalysisEvidence(
+          `news:${key}:event:${index + 1}`,
+          `Reported ${event.category.replace(/-/g, " ")} event`,
+          `${event.title}: ${event.description} (potential impact: ${event.impact.replace(/-/g, " ")})`,
+          [headlineId],
+          eventsSource,
+          eventsOrigin,
+          eventsTimestamp,
+          freshness,
+          completeness,
+        ));
+      });
+    }
+  }
+
+  return evidence;
 }
 
 function registerSource(
@@ -1431,13 +1809,25 @@ export async function researchDataAggregationFor(
     )];
   }
 
-  const newsEvidence: ResearchEvidence[] = [unavailableEvidence(
-    "news:sentiment",
-    "News and sentiment",
-    "News integration is unavailable until Phase 7.",
-    generatedAt,
-    { currency: instrument.currency, completeness: countCompleteness(0, 1) },
-  )];
+  let newsEvidence: ResearchEvidence[] = [];
+  let newsUnavailableReason = "No verified company-specific news is available for this instrument.";
+  try {
+    const getNews = dependencies.getNews ?? ((id: string) => listNewsForInstrument(id));
+    const newsList = await getNews(parsedId.data);
+    newsEvidence = addNewsEvidence(instrument, newsList.articles, generatedAt, registry, now);
+  } catch {
+    newsEvidence = [];
+    newsUnavailableReason = "Company news could not be loaded for this report.";
+  }
+  if (newsEvidence.length === 0) {
+    newsEvidence = [unavailableEvidence(
+      "news:unavailable",
+      "Company news and sentiment",
+      newsUnavailableReason,
+      generatedAt,
+      { currency: null, completeness: countCompleteness(0, 1) },
+    )];
+  }
   const riskOpportunityReason = "AI risk and opportunity interpretations are not generated by the aggregation engine.";
   const conclusion = makeUnavailableConclusion(generatedAt);
   const report: Omit<StockResearchReport, "dataQuality"> = {
@@ -1459,7 +1849,7 @@ export async function researchDataAggregationFor(
       technicalAnalysis: makeSection(market.facts, technical.error ?? "Market history is unavailable."),
       fundamentalAnalysis: makeSection(fundamentalFacts, fundamentalsUnavailableReason),
       financialHealth: makeSection(healthFacts, fundamentalsUnavailableReason),
-      newsAndSentiment: makeSection(newsEvidence, "News integration is unavailable until Phase 7."),
+      newsAndSentiment: makeSection(newsEvidence, newsUnavailableReason),
       risksAndOpportunities: {
         status: "unavailable",
         items: [],
